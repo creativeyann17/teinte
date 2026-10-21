@@ -35,6 +35,11 @@ let channel = 'all';
 let applyTimer = null;
 let updateInfo = null; // filled async by CheckUpdate after first paint
 
+// Everything interpolated into innerHTML goes through esc(): profile
+// names come from user input and imported files, errors from drivers.
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 function fmt(def, value) {
   const v = def.step < 1 ? Number(value).toFixed(2) : Math.round(value);
   return `${v}${def.unit}`;
@@ -69,13 +74,13 @@ function render(state) {
   }).join('');
 
   const presetBtns = (state.presets || []).map((name) =>
-    `<button class="preset-btn ${settings.profile === name ? 'active' : ''}" data-preset="${name}">${name}</button>`
+    `<button class="preset-btn ${settings.profile === name ? 'active' : ''}" data-preset="${esc(name)}">${esc(name)}</button>`
   ).join('');
 
   const userBtns = (state.userPresets || []).map((name) =>
     `<div class="preset-user ${settings.profile === name ? 'active' : ''}">
-       <button class="preset-btn" data-preset="${name}">${name}</button>
-       <button class="preset-del" data-del="${name}" title="Delete profile">✕</button>
+       <button class="preset-btn" data-preset="${esc(name)}">${esc(name)}</button>
+       <button class="preset-del" data-del="${esc(name)}" title="Delete profile">✕</button>
      </div>`
   ).join('');
 
@@ -88,16 +93,16 @@ function render(state) {
   const displays = state.displays || [];
   const current = displays.find((d) => d.id === state.selected);
   const items = displays.map((d) =>
-    `<button class="select-item ${d.id === state.selected ? 'selected' : ''}" data-id="${d.id}">${d.name}</button>`
+    `<button class="select-item ${d.id === state.selected ? 'selected' : ''}" data-id="${esc(d.id)}">${esc(d.name)}</button>`
   ).join('');
 
   document.querySelector('#app').innerHTML = `
     <header>
-      <h1>Teinte <span class="version">${state.version}</span></h1>
+      <h1>Teinte <span class="version">${esc(state.version)}</span></h1>
       <div class="head-controls">
         <div class="select" id="display-select">
           <button class="select-btn" id="display-btn" title="Gamma settings are per display">
-            <span>${current ? current.name : 'No display'}</span><span class="chevron">▾</span>
+            <span>${current ? esc(current.name) : 'No display'}</span><span class="chevron">▾</span>
           </button>
           <div class="select-panel hidden" id="display-panel">${items}</div>
         </div>
@@ -118,7 +123,7 @@ function render(state) {
       <section class="panel">
         <div class="save-row">
           <input id="profile-name" type="text" maxlength="24" placeholder="Save current as profile…"
-                 value="${state.userPresets?.includes(settings.profile) ? settings.profile : ''}" />
+                 value="${state.userPresets?.includes(settings.profile) ? esc(settings.profile) : ''}" />
           <button id="save-profile" title="Save profile (overwrites same name)">💾</button>
         </div>
         <div class="tabs">${tabs}</div>
@@ -127,13 +132,11 @@ function render(state) {
     </div>
     <footer>
       <div class="footer-info">
-        <div class="backend">gamma: ${state.gammaBackend}</div>
-        <div class="backend ${state.saturationAvailable ? '' : 'off'}">vendor: ${state.vendorBackend}</div>
-        <div class="errors" id="errors">${state.errors || ''}</div>
+        <div class="backend">gamma: ${esc(state.gammaBackend)}</div>
+        <div class="backend ${state.saturationAvailable ? '' : 'off'}">vendor: ${esc(state.vendorBackend)}</div>
+        <div class="errors" id="errors">${esc(state.errors)}</div>
       </div>
-      <button class="site-link ${updateInfo?.updateAvailable ? 'update' : ''}" id="site-link">
-        ${updateInfo?.updateAvailable ? `New version ${updateInfo.latest || ''} available!` : 'Visit website'}
-      </button>
+      <button class="site-link" id="site-link"></button>
       ${state.autostartAvailable ? `
       <label class="toggle" title="Start Teinte at login, hidden in the tray">
         <input type="checkbox" id="autostart" ${state.autostart ? 'checked' : ''} />
@@ -210,6 +213,7 @@ function render(state) {
     render(await ImportConfig());
   });
 
+  renderSiteLink();
   document.getElementById('site-link').addEventListener('click', () => {
     BrowserOpenURL(updateInfo?.url || 'https://github.com/creativeyann17/teinte');
   });
@@ -242,6 +246,15 @@ function render(state) {
   };
 }
 
+// Updates only the footer link: a full render() would destroy a slider
+// the user may be dragging when CheckUpdate resolves.
+function renderSiteLink() {
+  const link = document.getElementById('site-link');
+  const update = updateInfo?.updateAvailable;
+  link.classList.toggle('update', !!update);
+  link.textContent = update ? `New version ${updateInfo.latest || ''} available!` : 'Visit website';
+}
+
 // Debounce so dragging a slider does not spam the driver: last position
 // wins, applied at most every 100ms.
 function scheduleApply() {
@@ -257,6 +270,6 @@ GetState().then((state) => {
   // Update check after first paint — slow/offline network never blocks the UI.
   CheckUpdate().then((info) => {
     updateInfo = info;
-    render(lastState);
+    renderSiteLink();
   });
 });

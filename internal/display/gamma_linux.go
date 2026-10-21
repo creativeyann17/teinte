@@ -74,8 +74,11 @@ func (m *x11Manager) Apply(id string, ramp *color.Ramp) error {
 			return nil
 		}
 		gs, err := randr.GetCrtcGammaSize(conn, crtc).Reply()
-		if err != nil || gs.Size == 0 {
-			return fmt.Errorf("GetCrtcGammaSize failed on %s: %v", name, err)
+		if err != nil {
+			return fmt.Errorf("GetCrtcGammaSize failed on %s: %w", name, err)
+		}
+		if gs.Size == 0 {
+			return fmt.Errorf("CRTC of %s has no gamma table", name)
 		}
 		n := int(gs.Size)
 		if err := randr.SetCrtcGammaChecked(conn, crtc, gs.Size,

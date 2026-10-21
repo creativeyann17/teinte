@@ -74,5 +74,11 @@ func Save(f File) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o644)
+	// temp+rename: a crash mid-write must never leave a corrupt file,
+	// Load would discard it and the next save would wipe all profiles.
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }

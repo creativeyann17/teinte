@@ -65,7 +65,7 @@ func (l *linuxVibrance) Vibrance() (VibranceInfo, error) {
 func (l *linuxVibrance) SetVibrance(level int) error {
 	out, err := exec.Command("nvidia-settings", "-a", fmt.Sprintf("DigitalVibrance=%d", level)).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("nvidia-settings failed: %v (%s)", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("nvidia-settings failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

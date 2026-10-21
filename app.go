@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,7 +35,7 @@ type App struct {
 	selected     string
 	perDisplay   map[string]color.Settings
 	userProfiles map[string]color.Settings
-	quitting     bool // set by the tray Quit so OnBeforeClose lets the app die
+	quitting     atomic.Bool // set by tray Quit / signals so OnBeforeClose lets the app die
 }
 
 // State is everything the frontend needs to render: current settings
@@ -93,7 +94,7 @@ func (a *App) startup(ctx context.Context) {
 	tray.Start(trayIcon(), "Teinte", tray.Callbacks{
 		OnOpen: a.showWindow,
 		OnQuit: func() {
-			a.quitting = true
+			a.quitting.Store(true)
 			runtime.Quit(a.ctx)
 		},
 	})
@@ -105,7 +106,7 @@ func (a *App) startup(ctx context.Context) {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
-		a.quitting = true
+		a.quitting.Store(true)
 		runtime.Quit(a.ctx)
 	}()
 
@@ -185,7 +186,11 @@ func (a *App) SelectDisplay(id string) State {
 func (a *App) Apply(s color.Settings) State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.applyLocked(s)
+}
 
+// applyLocked is Apply for callers already holding a.mu.
+func (a *App) applyLocked(s color.Settings) State {
 	s = s.Clamp()
 	a.perDisplay[a.selected] = s
 
@@ -199,24 +204,25 @@ func (a *App) Apply(s color.Settings) State {
 
 // Reset restores neutral settings on the selected display.
 func (a *App) Reset() State {
-	return a.Apply(color.Defaults(a.defaultSaturationPercent()))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.applyLocked(color.Defaults(a.defaultSaturationPercent()))
 }
 
 // ApplyPreset applies a built-in or user profile to the selected
 // display. Unknown names are a no-op returning current state.
 func (a *App) ApplyPreset(name string) State {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	for _, p := range color.Presets(a.defaultSaturationPercent()) {
 		if p.Profile == name {
-			return a.Apply(p)
+			return a.applyLocked(p)
 		}
 	}
-	a.mu.Lock()
-	s, ok := a.userProfiles[name]
-	a.mu.Unlock()
-	if ok {
-		return a.Apply(s)
+	if s, ok := a.userProfiles[name]; ok {
+		return a.applyLocked(s)
 	}
-	return a.GetState()
+	return a.state("")
 }
 
 // maxUserProfiles caps the "Yours" section: the sidebar has fixed
@@ -231,19 +237,8 @@ func (a *App) SaveProfile(name string) State {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if name == "" {
-		return a.state("profile name is empty")
-	}
-	if _, exists := a.userProfiles[name]; !exists && len(a.userProfiles) >= maxUserProfiles {
-		return a.state("max 3 profiles — overwrite or delete one")
-	}
-	if name == color.CustomProfile {
-		return a.state(`"Custom" is reserved`)
-	}
-	for _, p := range color.Presets(0) {
-		if p.Profile == name {
-			return a.state(`"` + name + `" is a built-in profile, pick another name`)
-		}
+	if err := validateProfileName(name, a.userProfiles); err != "" {
+		return a.state(err)
 	}
 
 	s := a.settingsFor(a.selected)
@@ -251,6 +246,26 @@ func (a *App) SaveProfile(name string) State {
 	a.userProfiles[name] = s
 	a.perDisplay[a.selected] = s // the saved profile becomes the active one
 	return a.state(a.save())
+}
+
+// validateProfileName returns why name can't be saved into existing,
+// or "" when it can. Overwriting an existing name always passes the cap.
+func validateProfileName(name string, existing map[string]color.Settings) string {
+	if name == "" {
+		return "profile name is empty"
+	}
+	if name == color.CustomProfile {
+		return `"Custom" is reserved`
+	}
+	for _, p := range color.Presets(0) {
+		if p.Profile == name {
+			return `"` + name + `" is a built-in profile, pick another name`
+		}
+	}
+	if _, exists := existing[name]; !exists && len(existing) >= maxUserProfiles {
+		return "max 3 profiles, overwrite or delete one"
+	}
+	return ""
 }
 
 const (
@@ -386,6 +401,14 @@ func (a *App) ImportConfig() State {
 	}
 	if f.Displays == nil && f.UserProfiles == nil {
 		return a.state("import: not a Teinte settings file")
+	}
+	// Same rules as SaveProfile, checked one by one against a growing set.
+	checked := map[string]color.Settings{}
+	for name, s := range f.UserProfiles {
+		if err := validateProfileName(name, checked); err != "" {
+			return a.state("import: " + err)
+		}
+		checked[name] = s
 	}
 	a.adoptLocked(f.Normalize())
 	return a.state(join(a.applyAllLocked(), a.save()))

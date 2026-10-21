@@ -91,7 +91,7 @@ func main() {
 		// the saved colors keep being guarded by a live process; real
 		// exit is the tray menu's Quit.
 		OnBeforeClose: func(ctx context.Context) bool {
-			if app.quitting {
+			if app.quitting.Load() {
 				return false
 			}
 			runtime.WindowHide(ctx)
