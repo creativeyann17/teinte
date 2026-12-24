@@ -43,3 +43,4 @@ The `linux` directory holds files used to package the Linux build as an AppImage
   from the one `internal/desktopentry` writes to `~/.local/share/applications` at runtime).
 - `teinte.png` - `appicon.png` resized to 512x512 (linuxdeploy's icon plugin rejects the
   original 1024x1024 image — only a fixed set of icon theme sizes is accepted).
+- `AppRun` - starts the app from the AppImage's `usr/`, where the bundled WebKit looks for its helper processes.

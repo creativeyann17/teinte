@@ -34,6 +34,12 @@ test:
 # Packages build/bin/teinte as an AppImage (same tool/flags as CI's
 # release.yml). linuxdeploy + its plugin are cached in build/bin/
 # (gitignored) so repeat runs skip the download.
+#
+# WebKit spawns helper processes from a path compiled into the library, so
+# they are bundled too and that path is patched to a relative one of the same
+# length ("/usr" and "././"); AppRun sets the working directory to match.
+APPDIR = build/bin/appdir
+WEBKIT_DIR = $(shell pkg-config --variable=libdir webkit2gtk-4.1)/webkit2gtk-4.1
 appimage: build-linux
 	@test -x build/bin/linuxdeploy.AppImage || { \
 		curl -Lo build/bin/linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage; \
@@ -43,12 +49,19 @@ appimage: build-linux
 		curl -Lo build/bin/linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage; \
 		chmod +x build/bin/linuxdeploy-plugin-appimage.AppImage; \
 	}
-	rm -rf build/bin/appdir
-	APPIMAGE_EXTRACT_AND_RUN=1 PATH="$(CURDIR)/build/bin:$$PATH" build/bin/linuxdeploy.AppImage \
-		--appdir build/bin/appdir \
+	rm -rf $(APPDIR)
+	mkdir -p $(APPDIR)$(WEBKIT_DIR)
+	cp -r $(WEBKIT_DIR)/WebKit*Process $(WEBKIT_DIR)/injected-bundle $(APPDIR)$(WEBKIT_DIR)/
+	APPIMAGE_EXTRACT_AND_RUN=1 build/bin/linuxdeploy.AppImage \
+		--appdir $(APPDIR) \
 		--executable build/bin/teinte \
+		--deploy-deps-only $(APPDIR)$(WEBKIT_DIR) \
+		--deploy-deps-only $(APPDIR)$(WEBKIT_DIR)/injected-bundle \
 		--desktop-file build/linux/teinte.desktop \
 		--icon-file build/linux/teinte.png \
-		--output appimage
-	mv Teinte*.AppImage build/bin/teinte-x86_64.AppImage
+		--custom-apprun build/linux/AppRun
+	sed -i 's#$(WEBKIT_DIR)#$(patsubst /usr/%,././/%,$(WEBKIT_DIR))#g' $(APPDIR)/usr/lib/libwebkit2gtk-4.1.so.0
+	@grep -q '$(patsubst /usr/%,././/%,$(WEBKIT_DIR))' $(APPDIR)/usr/lib/libwebkit2gtk-4.1.so.0 || { echo "webkit helper path not patched"; exit 1; }
+	APPIMAGE_EXTRACT_AND_RUN=1 LDAI_OUTPUT=build/bin/teinte-x86_64.AppImage \
+		build/bin/linuxdeploy-plugin-appimage.AppImage --appdir $(APPDIR)
 	@echo "AppImage: build/bin/teinte-x86_64.AppImage"
